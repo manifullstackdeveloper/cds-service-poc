@@ -1,0 +1,57 @@
+name: Deploy SAM app
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  deploy:
+    name: Build and deploy (SAM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Cache node modules
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Install AWS SAM CLI
+        run: |
+          python3 -m pip install --upgrade pip
+          pip3 install aws-sam-cli
+
+      - name: Build SAM app
+        run: sam build
+
+      - name: Package SAM template
+        run: sam package --s3-bucket ${{ secrets.S3_BUCKET }} --output-template-file packaged.yaml
+
+      - name: Deploy SAM stack
+        run: |
+          sam deploy --template-file packaged.yaml \
+            --stack-name ${{ secrets.STACK_NAME }} \
+            --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \
+            --no-fail-on-empty-changeset --no-confirm-changeset
+
+      - name: Output CloudFormation stack info
+        run: aws cloudformation describe-stacks --stack-name ${{ secrets.STACK_NAME }}

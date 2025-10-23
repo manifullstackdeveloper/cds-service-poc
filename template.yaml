@@ -1,0 +1,36 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: CDS Service - Express app packaged for Lambda + API Gateway via SAM
+
+Globals:
+  Function:
+    Runtime: nodejs18.x
+    Timeout: 30
+    MemorySize: 512
+    Environment:
+      Variables:
+        NODE_OPTIONS: "--enable-source-maps"
+
+Resources:
+  CdsServiceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: cds-service-lambda
+      Handler: lambda.handler
+      CodeUri: ./
+      PackageType: Zip
+      Events:
+        ProxyApi:
+          Type: HttpApi
+          Properties:
+            Path: /{proxy+}
+            Method: ANY
+
+  # SAM will create an HttpApi and wire it up to the function automatically.
+
+Outputs:
+  ServiceApiUrl:
+    Description: "HTTP API URL (use sam deploy output or check console for exact URL)"
+    Value: "See SAM deploy output or API Gateway console"
+    Export:
+      Name: CdsServiceApiUrl

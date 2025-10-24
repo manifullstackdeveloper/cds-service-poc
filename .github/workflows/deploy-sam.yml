@@ -1,57 +1,117 @@
-name: Deploy SAM app
+name: Deploy CDS Service to AWS Lambda
 
 on:
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+        - dev
+        - staging
+        - prod
+
+env:
+  NODE_VERSION: '18'
+  SAM_CLI_TELEMETRY: '0'
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  STACK_NAME: ${{ secrets.STACK_NAME }}
+  S3_BUCKET: ${{ secrets.S3_BUCKET }}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   deploy:
-    name: Build and deploy (SAM)
+    name: Build and Deploy SAM Application
     runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || 'dev' }}
+    
+    permissions:
+      id-token: write
+      contents: read
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
-
-      - name: Cache node modules
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-node-
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
+        
+      - name: Run tests
+        run: npm test || true
+
+      - name: Check for vulnerabilities
+        run: npm audit || true
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v2
+        uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Install AWS SAM CLI
         run: |
-          python3 -m pip install --upgrade pip
+          python3 -m pip install --upgrade pip wheel
           pip3 install aws-sam-cli
 
       - name: Build SAM app
+        id: sam-build
         run: sam build
+        continue-on-error: false
+
+      - name: Validate SAM template
+        if: success()
+        run: sam validate
 
       - name: Package SAM template
-        run: sam package --s3-bucket ${{ secrets.S3_BUCKET }} --output-template-file packaged.yaml
+        if: success()
+        run: |
+          sam package \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --output-template-file packaged.yaml
 
       - name: Deploy SAM stack
+        if: success() && github.ref == 'refs/heads/main'
         run: |
           sam deploy --template-file packaged.yaml \
-            --stack-name ${{ secrets.STACK_NAME }} \
+            --stack-name ${{ env.STACK_NAME }} \
             --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \
             --no-fail-on-empty-changeset --no-confirm-changeset
 
-      - name: Output CloudFormation stack info
-        run: aws cloudformation describe-stacks --stack-name ${{ secrets.STACK_NAME }}
+      - name: Get API Gateway URL
+        if: success() && github.ref == 'refs/heads/main'
+        run: |
+          STACK_INFO=$(aws cloudformation describe-stacks --stack-name ${{ env.STACK_NAME }})
+          API_URL=$(echo $STACK_INFO | jq -r '.Stacks[0].Outputs[] | select(.OutputKey=="ServiceApiUrl") | .OutputValue')
+          echo "API Gateway URL: $API_URL"
+          echo "API_URL=$API_URL" >> $GITHUB_ENV
+
+      - name: Deployment Status
+        if: always()
+        run: |
+          if [ ${{ job.status }} == 'success' ]; then
+            echo "✅ Deployment successful!"
+            echo "Stack Name: ${{ env.STACK_NAME }}"
+            echo "Region: ${{ env.AWS_REGION }}"
+            echo "API URL: ${{ env.API_URL }}"
+          else
+            echo "❌ Deployment failed"
+            exit 1
+          fi

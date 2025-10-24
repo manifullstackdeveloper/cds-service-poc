@@ -12,6 +12,9 @@
   "author": "",
   "license": "ISC",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "dependencies": {
     "@types/fhir": "^0.0.41",
     "@vendia/serverless-express": "^4.9.0",

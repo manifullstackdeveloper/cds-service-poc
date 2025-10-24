@@ -4,7 +4,7 @@ Description: CDS Service - Express app packaged for Lambda + API Gateway via SAM
 
 Globals:
   Function:
-    Runtime: nodejs18.x
+    Runtime: nodejs20.x
     Timeout: 30
     MemorySize: 512
     Environment:
